@@ -149,6 +149,24 @@ public class TvRemote {
         if (!isEnabled()) return;
         applyTvAccountDefaults();
         activityRef = new WeakReference<>(activity);
+        handler.postDelayed(() -> {
+            int[] screen = screenSize();
+            if (screen == null) return;
+            ensureCursorPosition(screen);
+            showCursor();
+            try {
+                android.content.SharedPreferences p = SharedConfig.getPreferences();
+                if (!p.getBoolean("tvgram_cursor_hint_v1", false)) {
+                    p.edit().putBoolean("tvgram_cursor_hint_v1", true).apply();
+                    boolean ru = java.util.Locale.getDefault().getLanguage().matches("ru|uk|be|kk|uz");
+                    android.widget.Toast.makeText(activity, ru
+                            ? "Стрелки пульта двигают курсор, OK — нажать, держать OK — меню"
+                            : "Remote arrows move the pointer, OK = tap, hold OK = menu", android.widget.Toast.LENGTH_LONG).show();
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }, 900);
         if (!polling) {
             polling = true;
             handler.post(pollRunnable);
@@ -201,7 +219,8 @@ public class TvRemote {
     public static boolean dispatchKeyEvent(@Nullable KeyEvent event) {
         if (event == null || !isEnabled()) return false;
         // keys produced by an on-screen keyboard (IME) belong to the text field
-        if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
+        // (TV remotes on many TVs arrive as "virtual" devices with deviceId -1, so only the IME flag is checked)
+        if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0) {
             return false;
         }
         final int code = event.getKeyCode();
@@ -260,11 +279,6 @@ public class TvRemote {
         int[] screen = screenSize();
         if (screen == null) return;
         ensureCursorPosition(screen);
-        boolean wasVisible = cursor != null && cursor.visible;
-        if (!wasVisible && !pressed) {
-            showCursor(); // first press only wakes the cursor up
-            return;
-        }
         float speed = AndroidUtilities.dp(9) * Math.min(1f + repeat * 0.4f, 6f);
         float nx = cursorX + dx * speed;
         float ny = cursorY + dy * speed;
@@ -571,40 +585,54 @@ public class TvRemote {
         }
         int[] loc = new int[2];
         host.getLocationOnScreen(loc);
-        int r = AndroidUtilities.dp(14);
+        int r = AndroidUtilities.dp(40);
         int lx = (int) (cursorX - loc[0]), ly = (int) (cursorY - loc[1]);
         cursor.pressed = pressed;
         cursor.setBounds(lx - r, ly - r, lx + r, ly + r);
         host.invalidate();
     }
 
+    /** Classic mouse arrow, ~30dp, white with a dark outline (orange while OK is held). Tip = bounds center. */
     private static class CursorDrawable extends Drawable {
         boolean visible;
         boolean pressed;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path arrow = new android.graphics.Path();
 
         CursorDrawable() {
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(AndroidUtilities.dp(2.5f));
-            ring.setColor(0xffffffff);
-            shadow.setStyle(Paint.Style.STROKE);
-            shadow.setStrokeWidth(AndroidUtilities.dp(5f));
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(AndroidUtilities.dp(2f));
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            stroke.setColor(0xff111111);
             shadow.setColor(0x66000000);
-            fill.setColor(0xffff9f1a);
+            float s = AndroidUtilities.dp(1) * 1.45f;
+            arrow.moveTo(0, 0);
+            arrow.lineTo(0, 19 * s);
+            arrow.lineTo(4.6f * s, 14.6f * s);
+            arrow.lineTo(8 * s, 22 * s);
+            arrow.lineTo(11 * s, 20.6f * s);
+            arrow.lineTo(7.6f * s, 13.4f * s);
+            arrow.lineTo(13.6f * s, 13.4f * s);
+            arrow.close();
         }
 
         @Override
         public void draw(@NonNull Canvas canvas) {
             if (!visible) return;
-            float cx = getBounds().exactCenterX(), cy = getBounds().exactCenterY();
-            float r = AndroidUtilities.dp(pressed ? 9 : 11);
-            canvas.drawCircle(cx, cy, r, shadow);
-            fill.setAlpha(pressed ? 255 : 170);
-            canvas.drawCircle(cx, cy, r, fill);
-            canvas.drawCircle(cx, cy, r, ring);
-            canvas.drawCircle(cx, cy, AndroidUtilities.dp(2), ring);
+            float x = getBounds().exactCenterX(), y = getBounds().exactCenterY();
+            canvas.save();
+            canvas.translate(x + AndroidUtilities.dp(2), y + AndroidUtilities.dp(2));
+            canvas.drawPath(arrow, shadow);
+            canvas.restore();
+            canvas.save();
+            canvas.translate(x, y);
+            if (pressed) canvas.scale(0.85f, 0.85f);
+            fill.setColor(pressed ? 0xffff9f1a : 0xffffffff);
+            canvas.drawPath(arrow, fill);
+            canvas.drawPath(arrow, stroke);
+            canvas.restore();
         }
 
         @Override
